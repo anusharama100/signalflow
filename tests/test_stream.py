@@ -2,7 +2,9 @@
 import json
 from types import SimpleNamespace
 import pytest
+from sqlalchemy import select
 from signalflow import stream
+from signalflow.db import observations
 
 class Future:
     def get(self, timeout):
@@ -30,11 +32,22 @@ def configure(monkeypatch, engine, messages):
     monkeypatch.setattr(stream,'producer',lambda:output)
     return consumer,output
 
+@pytest.mark.requirement("SF-003")
 def test_commit_after_processing(engine, intensity, monkeypatch):
     consumer,output=configure(monkeypatch,engine,[message(json.dumps(dict(kind='intensity',payload=intensity)).encode())])
+    commit_offset = consumer.commit
+
+    def commit_after_observation_is_visible():
+        with engine.connect() as connection:
+            actual = connection.execute(select(observations.c.actual)).scalar_one()
+        assert actual == intensity["intensity"]["actual"]
+        commit_offset()
+
+    monkeypatch.setattr(consumer, "commit", commit_after_observation_is_visible)
     stream.consume()
     assert consumer.commits==1 and not output.messages
 
+@pytest.mark.requirement("SF-003")
 def test_database_failure_does_not_commit(engine, intensity, monkeypatch):
     consumer,_=configure(monkeypatch,engine,[message(json.dumps(dict(kind='intensity',payload=intensity)).encode())])
     def fail(*_): raise RuntimeError('db down')

@@ -9,6 +9,7 @@ def count(engine, table):
     with engine.connect() as conn:
         return conn.execute(select(func.count()).select_from(table)).scalar()
 
+@pytest.mark.requirement("SF-002")
 def test_replay_is_idempotent(engine, intensity):
     assert process_event(engine, 'intensity', intensity) == 'accepted'
     assert process_event(engine, 'intensity', intensity) == 'duplicate'
@@ -27,6 +28,7 @@ def test_actual_revisions_and_delayed_forecasts(engine, intensity):
     assert row['forecast'] == 100
     assert count(engine, raw_events) == 3
 
+@pytest.mark.requirement("SF-001")
 @pytest.mark.parametrize('bad', [-1, 2001, True, '20', float('inf')])
 def test_invalid_numbers_quarantined(engine, intensity, bad):
     intensity['intensity']['actual'] = bad
@@ -35,11 +37,13 @@ def test_invalid_numbers_quarantined(engine, intensity, bad):
     with engine.connect() as conn:
         assert conn.execute(select(raw_events.c.error)).scalar()
 
+@pytest.mark.requirement("SF-001")
 def test_naive_timestamp_rejected(intensity):
     intensity['from'] = '2026-10-01T00:00'
     with pytest.raises(ValueError, match='timezone'):
         validate('intensity', intensity)
 
+@pytest.mark.requirement("SF-001")
 def test_bad_interval_rejected(intensity):
     intensity['to'] = '2026-10-01T01:00Z'
     with pytest.raises(ValueError, match='30-minute'):
@@ -71,6 +75,7 @@ def test_retry_exhaustion():
         with pytest.raises(httpx.HTTPStatusError):
             fetch_json('/intensity',client=client,attempts=2,sleep=lambda _:None)
 
+@pytest.mark.requirement("SF-003")
 def test_run_failure_is_durable(engine, intensity):
     def fail():
         yield 'intensity', intensity
@@ -117,6 +122,7 @@ def test_captured_live_source_contract():
     for event in fixture['events']:
         assert validate(event['kind'],event['payload'])
 
+@pytest.mark.requirement("SF-002")
 def test_concurrent_replay_is_single_claim(engine, intensity):
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=4) as pool:

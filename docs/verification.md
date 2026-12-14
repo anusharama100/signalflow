@@ -2,6 +2,20 @@
 
 Build date: October 27, 2026, America/Los_Angeles (source and database timestamps use UTC).
 
+## Requirements and test coverage
+
+The IDs in this table match the `requirement` markers on the corresponding pytest tests. Run `make test` for the full suite or `.venv/bin/pytest -q -m requirement` after `make setup` to run only the tests mapped here.
+
+| ID | Requirement | Verification and pass criteria |
+| --- | --- | --- |
+| SF-001 | Grid intensity observations must have timezone-aware timestamps, span exactly 30 minutes, and contain valid intensity values. | [Pipeline tests](../tests/test_pipeline.py) reject timestamps without a timezone and intervals of the wrong duration. The invalid-number cases check that the event is recorded with an error and no observation is written. |
+| SF-002 | Reprocessing an identical intensity event must preserve one raw event and one observation, including when delivery overlaps. | [Pipeline tests](../tests/test_pipeline.py) replay the same payload serially and concurrently. They assert that only one event is accepted and each table has exactly one row. |
+| SF-003 | A failed ingestion must retain previously committed observations and record a failed run. A valid Kafka event must be committed to the database before its offset is acknowledged. | The [pipeline test](../tests/test_pipeline.py) injects a source failure after one event and checks the retained row and failed run. The [stream tests](../tests/test_stream.py) check that a separate database connection can read the observation when the consumer acknowledges the offset and that a processing failure leaves the offset unacknowledged. |
+
+The stream tests use a simulated Kafka consumer with a real test database. The broker replay below provides separate integration evidence.
+
+The December 14, 2026 local run passed all 12 tagged cases and all 37 tests in the full suite on SQLite with Python 3.12.
+
 ## Executed successfully
 
 - **Real source ingestion:** seven daily requests per dataset to the NESO public API; 672 accepted raw events, 336 intensity intervals, 3,024 fuel rows, zero rejected events. No credentials or synthetic dashboard data.
