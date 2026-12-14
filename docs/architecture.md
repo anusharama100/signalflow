@@ -27,6 +27,27 @@ flowchart LR
 
 **Container path, verified locally:** the same materializer writes PostgreSQL 16. The `streaming` profile uses a Kafka 3.9 KRaft broker, explicit topic creation, a producer and a consumer. The `polling` profile uses direct ingestion instead. Airflow runs a separate daily seven-day reconciliation followed by `dbt build` and a freshness check. Do not enable both producer paths casually: the sinks deduplicate, but duplicate source polling adds cost without benefit.
 
+## Ingestion trade study and integration plan
+
+**Decision.** Use direct polling with SQLite for the default local demo. Keep the Kafka/PostgreSQL path for exercising broker offset replay, where a consumer needs to retry retained events independently of the source API. Both paths use the same validation and persistence logic. The comparison evaluates setup, replay, and recovery for this local project.
+
+| Criterion | Direct polling | Kafka streaming |
+| --- | --- | --- |
+| Setup and operation | Local Python, SQLite, and one ingestion worker. The Compose polling profile can also use PostgreSQL. | PostgreSQL, a broker, topic and volume initialization, a producer, and a consumer. Diagnosis includes broker health and consumer lag. |
+| Replay | Reprocess saved payloads or fetch a bounded window again. Exact duplicates add no observations. | Replay retained topic records independently of another upstream fetch. The same deduplication check applies to the database write. |
+| Recovery | On a mid-run source failure, committed intervals survive and the run records its failure. The next poll revisits the recent window. | A database failure leaves the offset unacknowledged. A crash after the database commit can cause redelivery, which the event hash makes a no-op. |
+
+The demo prioritizes a setup that runs without Docker or a broker and preserves valid results during retries. Direct polling meets those needs with fewer services. The extra setup for Kafka is justified when testing broker-managed replay or separating ingestion from consumption. Revisit the choice if a deployment needs multiple independent consumers or if backlog recovery becomes a measured problem.
+
+### Integration sequence and acceptance checks
+
+1. **Verify shared behavior first.** Run the [requirements tests](verification.md#requirements-and-test-coverage) against an isolated database. Reject invalid intervals, preserve one observation per exact replay, and retain committed rows after an injected source failure.
+2. **Verify the default path.** Start a fresh SQLite demo and run a seven-day backfill. Check that the API can read stored intervals and that replaying the same saved payloads leaves raw-event and observation counts unchanged. The recorded direct run replayed 672 events and preserved 336 intervals.
+3. **Verify the Kafka path when broker replay is required.** Start the database and broker, confirm topics are ready, then start the consumer and producer. Check that a valid database write is visible when the offset is acknowledged, that an injected database failure leaves the offset unacknowledged, and that replay drains without adding duplicate rows. The offset-order checks use a simulated consumer. A separate [local broker run](integration-evidence.json) reprocessed 674 stored payloads through Kafka and reached zero consumer lag on all three partitions.
+4. **Prepare the operational handoff.** Record the active ingestion profile, freshness and replay checks, and retry instructions in the [runbook](runbook.md). Use one routine ingestion path per deployment.
+
+The [verification record](verification.md) documents the two replay runs. They used different snapshots and establish behavior for each path. Comparable throughput, recovery time, and infrastructure cost would need a separate benchmark.
+
 ## Contracts and data model
 
 - `raw_events`: SHA-256 identity over kind and canonical payload; original JSON text, received time, accepted/rejected state and error. Rejected nonfinite values may be retained as nonstandard JSON text; they never reach the analytical tables.
